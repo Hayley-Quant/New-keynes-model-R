@@ -1,0 +1,337 @@
+##############################################################
+##  Benigno (2009/2015): New-Keynesian AS-AD Model
+##  "New-Keynesian Economics: An AS-AD View"
+##  Pierpaolo Benigno, NBER WP 14824 / Research in Economics 2015
+##
+##  THE THREE EQUATIONS
+##  -------------------
+##  AD:  y = (g - gbar) - sigma * (i - (pbar - p) - rho)
+##       Derived from the household Euler equation.
+##       Higher current prices p raise the real interest rate,
+##       which reduces consumption and output.
+##       rho = household time preference rate (= -ln(beta))
+##
+##  AS:  p = pe + kappa * y
+##       (yn = 0 by normalisation, so y = output gap throughout)
+##       Higher output raises marginal costs, pushing prices above
+##       the pre-set level pe.
+##
+##  MP:  i = r_nat + phi_pi * (p - pe) + phi_y * y
+##       Taylor rule. The CB raises rates when inflation or the
+##       output gap is positive.
+##       r_nat = natural real rate the CB targets. Equals rho in
+##       steady state, but KEPT SEPARATE from rho because shocks
+##       can affect one without the other (see notes below).
+##
+##  NOTE ON rho vs r_nat
+##  --------------------
+##  rho is a HOUSEHOLD preference parameter in the AD/Euler equation.
+##  r_nat is the CB's POLICY intercept in the Taylor rule.
+##  In steady state: r_nat = rho.
+##
+##  The liquidity-trap shock is a fall in rho (households want to
+##  save more — e.g. deleveraging). The CB's r_nat stays fixed.
+##  Because rho enters AD with a positive sign, a fall in rho
+##  shifts AD LEFT — recession and deflation. This is correct.
+##
+##  By contrast, lowering r_nat means the CB cuts its rate target —
+##  that is EXPANSIONARY and shifts AD RIGHT. These are two
+##  completely different shocks and must not be confused.
+##
+##  NOTE ON VARIABLES
+##  -----------------
+##  All variables are LOG-DEVIATIONS from steady state.
+##  e.g. y = 0.01 means output is 1% above potential.
+##  yn = 0 by normalisation, so y = output gap throughout.
+##############################################################
+
+library(ggplot2)
+library(patchwork)
+
+
+# ── STEP 1: SET PARAMETERS ───────────────────────────────────
+
+# Household / AD parameters
+sigma   <- 1.0    # Intertemporal elasticity of substitution (log utility = 1)
+rho     <- 0.01   # Time preference rate (beta ≈ 0.99 per quarter)
+
+# AS / Phillips curve parameter
+# kappa = (1 - theta) * (phi + 1/sigma) / theta
+# theta = 0.75: Calvo parameter (average price spell = 4 quarters)
+# phi   = 1:    inverse Frisch elasticity of labour supply
+# => kappa = (0.25 * 2) / 0.75 = 0.17  (standard NK benchmark)
+kappa   <- 0.17
+
+# Taylor rule parameters
+phi_pi  <- 1.5    # Response to inflation (must be > 1: Taylor principle)
+phi_y   <- 0.5    # Response to output gap
+
+# Natural real rate (CB's target intercept in the Taylor rule)
+# Equals rho in steady state, kept separate for shock analysis.
+r_nat   <- 0.01
+
+# Steady-state / long-run values (all normalised to zero)
+gbar    <- 0.0    # Steady-state government spending
+pbar    <- 0.0    # Long-run price level
+pe      <- 0.0    # Pre-set price level (= pbar at baseline)
+
+
+# ── STEP 2: SOLVE FOR EQUILIBRIUM ────────────────────────────
+#
+# Substitute AS and MP into AD to get one equation in y.
+#
+# From AS:  p  = pe + kappa * y
+# From MP:  i  = r_nat + phi_pi * (p - pe) + phi_y * y
+#              = r_nat + phi_pi * kappa * y + phi_y * y
+#
+# Sub into AD:
+#   y = (g - gbar)
+#       - sigma * (r_nat + phi_pi*kappa*y + phi_y*y
+#                  - (pbar - pe - kappa*y) - rho)
+#
+# Expand and collect y terms on the left:
+#   y * [1 + sigma*(phi_pi*kappa + phi_y + kappa)]
+#     = (g - gbar) - sigma*(r_nat - rho) + sigma*(pbar - pe)
+#
+# So output gap y is driven by three things:
+#   (g - gbar)           : fiscal demand impulse
+#   -sigma*(r_nat - rho) : gap between CB's target rate and household patience
+#                          NOTE: when rho FALLS (saving surge), this goes
+#                          NEGATIVE -> recession. When r_nat falls (CB cuts),
+#                          this goes POSITIVE -> expansion.
+#   sigma*(pbar - pe)    : price expectation wedge (zero at baseline)
+
+D <- 1 + sigma * (phi_pi * kappa + phi_y + kappa)
+
+solve_model <- function(g, rho_use, r_nat_use, pe_use) {
+
+  y  <- ((g - gbar) - sigma*(r_nat_use - rho_use) + sigma*(pbar - pe_use)) / D
+  p  <- pe_use + kappa * y
+  pi <- p - pe_use                  # unexpected inflation = p - pe
+  i  <- r_nat_use + phi_pi * pi + phi_y * y
+
+  return(list(y = y, p = p, pi = pi, i = i))
+}
+
+
+# ── STEP 3: BASELINE EQUILIBRIUM ─────────────────────────────
+
+base <- solve_model(g = 0, rho_use = rho, r_nat_use = r_nat, pe_use = pe)
+
+cat("=== BASELINE (should all be zero) ===\n")
+cat("Output gap y :", base$y,  "\n")
+cat("Inflation pi  :", base$pi, "\n")
+cat("Nominal rate i:", base$i,  "\n\n")
+
+
+# ── STEP 4: SHOCK 1 — FISCAL STIMULUS ────────────────────────
+# Government spending rises by 1 percentage point of output.
+# Everything else stays at baseline.
+
+fiscal <- solve_model(g = 0.01, rho_use = rho, r_nat_use = r_nat, pe_use = pe)
+
+cat("=== SHOCK 1: Fiscal stimulus (g rises by 1%) ===\n")
+cat("Output gap y :", round(fiscal$y,  4), "\n")
+cat("Inflation pi  :", round(fiscal$pi, 4), "\n")
+cat("Nominal rate i:", round(fiscal$i,  4), "\n")
+cat("Fiscal multiplier (dy/dg):", round(fiscal$y / 0.01, 3),
+    "  [Benigno: should be < 1 in normal times]\n\n")
+
+
+# ── STEP 5: SHOCK 2 — NEGATIVE DEMAND SHOCK (LIQUIDITY TRAP) ─
+# rho falls: households become more patient / want to save more
+# (e.g. deleveraging, as in Benigno Section 9-10).
+# The CB's r_nat in the Taylor rule stays fixed at 0.01.
+# Because rho enters AD positively, a fall in rho shifts AD LEFT.
+# The real rate implied by the Taylor rule is now too high
+# relative to what the economy needs => recession and deflation.
+
+rho_shock <- -0.01   # rho falls from +0.01 to -0.01
+
+negr <- solve_model(g = 0, rho_use = rho_shock, r_nat_use = r_nat, pe_use = pe)
+
+cat("=== SHOCK 2: Negative demand shock (rho falls to -0.01, r_nat stays at 0.01) ===\n")
+cat("Output gap y :", round(negr$y,  4), "  [recession: AD shifted left]\n")
+cat("Inflation pi  :", round(negr$pi, 4), "  [deflation]\n")
+cat("Nominal rate i:", round(negr$i,  4), "\n\n")
+
+
+# ── STEP 6: SHOCK 3 — COST-PUSH SHOCK ────────────────────────
+# pe rises: firms pre-set higher prices (mark-up or input cost shock).
+# AS curve shifts up. CB faces output-inflation trade-off.
+
+costpush <- solve_model(g = 0, rho_use = rho, r_nat_use = r_nat, pe_use = 0.01)
+
+cat("=== SHOCK 3: Cost-push shock (pe rises by 1%) ===\n")
+cat("Output gap y :", round(costpush$y,  4), "  [CB tightens, output falls]\n")
+cat("Inflation pi  :", round(costpush$pi, 4), "  [inflation rises]\n")
+cat("Nominal rate i:", round(costpush$i,  4), "\n\n")
+
+
+# ── STEP 7: DRAW THE AS AND AD CURVES ────────────────────────
+#
+# AS curve: p = pe + kappa * y   [upward sloping in (y, p) space]
+#
+# AD curve: derived by substituting MP into AD but NOT substituting AS.
+# This gives p as a function of y, holding the Taylor rule in place:
+#
+#   y = (g-gbar) - sigma*(r_nat + phi_pi*(p-pe) + phi_y*y - (pbar-p) - rho)
+#   y*(1 + sigma*phi_y) = (g-gbar) - sigma*(r_nat-rho)
+#                         - sigma*(phi_pi+1)*(p-pe) + sigma*(pbar-pe)
+#   => p = pe + [(g-gbar) - sigma*(r_nat-rho) + sigma*(pbar-pe)
+#                - (1 + sigma*phi_y)*y] / [sigma*(phi_pi+1)]
+#
+# Downward sloping: higher y => Taylor rule raises i => less demand.
+# A fall in rho shifts the curve DOWN/LEFT (less demand at every y).
+
+y_grid <- seq(-0.10, 0.10, length.out = 300)
+
+get_ad <- function(y_vec, g, rho_use, r_nat_use, pe_use) {
+  num <- (g - gbar) - sigma*(r_nat_use - rho_use) + sigma*(pbar - pe_use) -
+         (1 + sigma*phi_y) * y_vec
+  pe_use + num / (sigma * (phi_pi + 1))
+}
+
+get_as <- function(y_vec, pe_use) {
+  pe_use + kappa * y_vec
+}
+
+# Build data frames for each curve and scenario
+df_ad_base     <- data.frame(y = y_grid, p = get_ad(y_grid, 0,    rho,       r_nat, pe),   curve = "AD baseline")
+df_ad_fiscal   <- data.frame(y = y_grid, p = get_ad(y_grid, 0.01, rho,       r_nat, pe),   curve = "AD fiscal +1%")
+df_as_fiscal   <- data.frame(y = y_grid, p = get_as(y_grid, pe),                            curve = "AS")
+
+df_ad_base2    <- data.frame(y = y_grid, p = get_ad(y_grid, 0,    rho,       r_nat, pe),   curve = "AD baseline")
+df_ad_negr     <- data.frame(y = y_grid, p = get_ad(y_grid, 0,    rho_shock, r_nat, pe),   curve = "AD demand shock")
+df_as_negr     <- data.frame(y = y_grid, p = get_as(y_grid, pe),                            curve = "AS")
+
+df_ad_costpush <- data.frame(y = y_grid, p = get_ad(y_grid, 0,    rho,       r_nat, pe),   curve = "AD")
+df_as_base3    <- data.frame(y = y_grid, p = get_as(y_grid, pe),                            curve = "AS baseline")
+df_as_costpush <- data.frame(y = y_grid, p = get_as(y_grid, 0.01),                          curve = "AS cost-push")
+
+# Equilibrium points
+eq_fiscal   <- data.frame(y = c(base$y, fiscal$y),   p = c(base$p, fiscal$p),   label = c("E0", "E1"))
+eq_negr     <- data.frame(y = c(base$y, negr$y),     p = c(base$p, negr$p),     label = c("E0", "E1"))
+eq_costpush <- data.frame(y = c(base$y, costpush$y), p = c(base$p, costpush$p), label = c("E0", "E1"))
+
+# Plot 1: Fiscal stimulus
+plot_fiscal <- ggplot() +
+  geom_line(data = df_ad_base,   aes(y, p, colour = curve, linetype = curve), linewidth = 1.1) +
+  geom_line(data = df_ad_fiscal, aes(y, p, colour = curve, linetype = curve), linewidth = 1.1) +
+  geom_line(data = df_as_fiscal, aes(y, p, colour = curve, linetype = curve), linewidth = 1.1) +
+  geom_point(data = eq_fiscal, aes(y, p), size = 3, colour = c("black", "firebrick")) +
+  geom_text(data  = eq_fiscal, aes(y, p, label = label), hjust = -0.4, size = 4) +
+  scale_colour_manual(values   = c("AD baseline" = "steelblue",
+                                    "AD fiscal +1%" = "firebrick",
+                                    "AS" = "darkgreen")) +
+  scale_linetype_manual(values = c("AD baseline" = "solid",
+                                    "AD fiscal +1%" = "dashed",
+                                    "AS" = "solid")) +
+  labs(title    = "Shock 1: Fiscal Stimulus",
+       subtitle = "AD shifts right — output and prices rise",
+       x = "Output gap (y)", y = "Price level (p)",
+       colour = NULL, linetype = NULL) +
+  theme_minimal(base_size = 12) +
+  theme(legend.position = "bottom", plot.title = element_text(face = "bold"))
+
+# Plot 2: Negative demand shock (rho falls — AD shifts LEFT)
+plot_negr <- ggplot() +
+  geom_line(data = df_ad_base2, aes(y, p, colour = curve, linetype = curve), linewidth = 1.1) +
+  geom_line(data = df_ad_negr,  aes(y, p, colour = curve, linetype = curve), linewidth = 1.1) +
+  geom_line(data = df_as_negr,  aes(y, p, colour = curve, linetype = curve), linewidth = 1.1) +
+  geom_point(data = eq_negr, aes(y, p), size = 3, colour = c("black", "darkorchid")) +
+  geom_text(data  = eq_negr, aes(y, p, label = label), hjust = 1.4, size = 4) +
+  scale_colour_manual(values   = c("AD baseline"    = "steelblue",
+                                    "AD demand shock" = "darkorchid",
+                                    "AS"              = "darkgreen")) +
+  scale_linetype_manual(values = c("AD baseline"    = "solid",
+                                    "AD demand shock" = "dashed",
+                                    "AS"              = "solid")) +
+  labs(title    = "Shock 2: Negative Demand Shock (rho falls)",
+       subtitle = "Households save more — AD shifts left — recession and deflation",
+       x = "Output gap (y)", y = "Price level (p)",
+       colour = NULL, linetype = NULL) +
+  theme_minimal(base_size = 12) +
+  theme(legend.position = "bottom", plot.title = element_text(face = "bold"))
+
+# Plot 3: Cost-push shock (AS shifts up)
+plot_costpush <- ggplot() +
+  geom_line(data = df_ad_costpush, aes(y, p, colour = curve, linetype = curve), linewidth = 1.1) +
+  geom_line(data = df_as_base3,    aes(y, p, colour = curve, linetype = curve), linewidth = 1.1) +
+  geom_line(data = df_as_costpush, aes(y, p, colour = curve, linetype = curve), linewidth = 1.1) +
+  geom_point(data = eq_costpush, aes(y, p), size = 3, colour = c("black", "chocolate")) +
+  geom_text(data  = eq_costpush, aes(y, p, label = label), hjust = -0.4, size = 4) +
+  scale_colour_manual(values   = c("AD"            = "steelblue",
+                                    "AS baseline"   = "darkgreen",
+                                    "AS cost-push"  = "chocolate")) +
+  scale_linetype_manual(values = c("AD"            = "solid",
+                                    "AS baseline"   = "solid",
+                                    "AS cost-push"  = "dashed")) +
+  labs(title    = "Shock 3: Cost-push Shock",
+       subtitle = "AS shifts up — stagflation, CB faces output-inflation trade-off",
+       x = "Output gap (y)", y = "Price level (p)",
+       colour = NULL, linetype = NULL) +
+  theme_minimal(base_size = 12) +
+  theme(legend.position = "bottom", plot.title = element_text(face = "bold"))
+
+
+# ── STEP 8: IMPULSE RESPONSES TO FISCAL STIMULUS ─────────────
+# Simulate 15 periods. Fiscal stimulus (g = 0.01) is active in periods 3-6.
+# Everything else stays at baseline values.
+
+n_periods <- 15
+g_path    <- rep(0, n_periods)
+g_path[3:6] <- 0.01
+
+y_path  <- numeric(n_periods)
+pi_path <- numeric(n_periods)
+i_path  <- numeric(n_periods)
+
+for (t in 1:n_periods) {
+  eq         <- solve_model(g = g_path[t], rho_use = rho, r_nat_use = r_nat, pe_use = pe)
+  y_path[t]  <- eq$y
+  pi_path[t] <- eq$pi
+  i_path[t]  <- eq$i
+}
+
+shade <- annotate("rect", xmin = 2.5, xmax = 6.5,
+                  ymin = -Inf, ymax = Inf, alpha = 0.12, fill = "orange")
+hline <- geom_hline(yintercept = 0, linetype = "dashed", colour = "grey60")
+
+df_ir <- data.frame(t = 1:n_periods, y = y_path, pi = pi_path, i = i_path)
+
+ir_y <- ggplot(df_ir, aes(t, y)) + shade + hline +
+  geom_line(colour = "steelblue", linewidth = 1) +
+  geom_point(colour = "steelblue", size = 2) +
+  labs(title = "Output gap", x = "Period", y = "y") +
+  theme_minimal(base_size = 11) +
+  theme(plot.title = element_text(face = "bold"))
+
+ir_pi <- ggplot(df_ir, aes(t, pi)) + shade + hline +
+  geom_line(colour = "darkorange", linewidth = 1) +
+  geom_point(colour = "darkorange", size = 2) +
+  labs(title = "Unexpected inflation", x = "Period", y = "pi") +
+  theme_minimal(base_size = 11) +
+  theme(plot.title = element_text(face = "bold"))
+
+ir_i <- ggplot(df_ir, aes(t, i)) + shade + hline +
+  geom_line(colour = "firebrick", linewidth = 1) +
+  geom_point(colour = "firebrick", size = 2) +
+  labs(title = "Nominal interest rate", x = "Period", y = "i") +
+  theme_minimal(base_size = 11) +
+  theme(plot.title = element_text(face = "bold"))
+
+ir_panel <- (ir_y | ir_pi | ir_i) +
+  plot_annotation(
+    title    = "Impulse Responses: Fiscal Stimulus (g = +1%, periods 3-6)",
+    subtitle = "Orange shading = stimulus active. All variables log-deviations from SS.",
+    theme    = theme(plot.title    = element_text(face = "bold", size = 13),
+                     plot.subtitle = element_text(colour = "grey40", size = 10))
+  )
+
+
+# ── STEP 9: DISPLAY ALL PLOTS ─────────────────────────────────
+print(plot_fiscal)
+print(plot_negr)
+print(plot_costpush)
+print(ir_panel)
